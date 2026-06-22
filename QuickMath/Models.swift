@@ -1,141 +1,201 @@
-import Foundation
+import SwiftUI
 import SwiftData
 
-/// One logic-grid puzzle: people (rows) matched one-to-one to an ordered attribute (cols),
-/// pinned down by a set of clues. `solution[r]` is the column index for row r.
-struct Puzzle: Codable, Identifiable, Equatable {
-    let id: Int
-    let size: Int
-    let rowCategory: String
-    let colCategory: String
-    let rows: [String]
-    let cols: [String]
-    let solution: [Int]
-    let clues: [String]
-}
+// MARK: - SwiftData Models
 
-/// The bundled puzzle bank. Daily puzzles are size 5; expert (Pro) are size 6. The puzzle for a
-/// given day is chosen deterministically from the date, so everyone gets the same one.
-enum PuzzleBank {
-    private struct Bank: Codable { let version: Int; let puzzles: [Puzzle] }
-
-    static let all: [Puzzle] = load()
-    static var daily: [Puzzle] { all.filter { $0.size == 5 } }
-    static var expert: [Puzzle] { all.filter { $0.size == 6 } }
-
-    private static func load() -> [Puzzle] {
-        guard let url = Bundle.main.url(forResource: "lattice_puzzles", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let bank = try? JSONDecoder().decode(Bank.self, from: data) else { return [] }
-        return bank.puzzles
-    }
-
-    /// Days since the epoch, used as a stable per-day index.
-    private static func epochDay(_ date: Date) -> Int {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: date)
-        return Int((start.timeIntervalSince1970 / 86_400).rounded(.down))
-    }
-
-    static func index(for date: Date, count: Int) -> Int {
-        guard count > 0 else { return 0 }
-        let d = epochDay(date)
-        return ((d % count) + count) % count
-    }
-
-    static func today(for date: Date = .now) -> Puzzle? {
-        let d = daily; guard !d.isEmpty else { return nil }
-        return d[index(for: date, count: d.count)]
-    }
-
-    static func expertToday(for date: Date = .now) -> Puzzle? {
-        let e = expert; guard !e.isEmpty else { return nil }
-        return e[index(for: date, count: e.count)]
-    }
-
-    /// The daily puzzle for a day N days back (Pro archive).
-    static func daily(daysAgo: Int, from date: Date = .now) -> Puzzle? {
-        let d = daily; guard !d.isEmpty else { return nil }
-        let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: date) ?? date
-        return d[index(for: day, count: d.count)]
-    }
-
-    static func dateKey(for date: Date = .now) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
-    }
-}
-
-/// A single cell's mark in the grid.
-enum Mark: Int { case blank = 0, yes, no }
-
-/// Mutable state for one play session: an n×n grid of marks plus solve detection.
-final class GridState: ObservableObject {
-    let puzzle: Puzzle
-    @Published var marks: [[Mark]]
-    @Published var hintedRow: Int? = nil
-
-    init(_ p: Puzzle) {
-        puzzle = p
-        marks = Array(repeating: Array(repeating: .blank, count: p.size), count: p.size)
-    }
-
-    /// Tap cycles blank → yes → no → blank. Placing a YES auto-marks the rest of that row and
-    /// column NO (one-to-one matching), the way players naturally fill a logic grid.
-    func cycle(_ r: Int, _ c: Int) {
-        let n = puzzle.size
-        let next: Mark = marks[r][c] == .blank ? .yes : (marks[r][c] == .yes ? .no : .blank)
-        marks[r][c] = next
-        if next == .yes {
-            for cc in 0..<n where cc != c && marks[r][cc] != .no { marks[r][cc] = .no }
-            for rr in 0..<n where rr != r && marks[rr][c] != .no { marks[rr][c] = .no }
-        }
-        objectWillChange.send()
-    }
-
-    /// Reveal one correct cell the player hasn't placed yet (Pro hint).
-    func revealHint() {
-        let n = puzzle.size
-        for r in 0..<n where marks[r][puzzle.solution[r]] != .yes {
-            for c in 0..<n { marks[r][c] = (c == puzzle.solution[r]) ? .yes : .no }
-            hintedRow = r
-            objectWillChange.send()
-            return
-        }
-    }
-
-    var placedCount: Int {
-        (0..<puzzle.size).reduce(0) { acc, r in
-            acc + ((0..<puzzle.size).contains { marks[r][$0] == .yes } ? 1 : 0)
-        }
-    }
-
-    var isComplete: Bool { placedCount == puzzle.size }
-
-    var isSolved: Bool {
-        for r in 0..<puzzle.size {
-            let yes = (0..<puzzle.size).filter { marks[r][$0] == .yes }
-            if yes.count != 1 || yes[0] != puzzle.solution[r] { return false }
-        }
-        return true
-    }
-}
-
-/// One recorded attempt at a daily (or expert) grid. Local-only; defaults + no unique constraints
-/// keep it CloudKit-compatible if sync is ever added.
 @Model
-final class LatticeResult {
-    var id: UUID = UUID()
-    var dateKey: String = ""
-    var puzzleId: Int = 0
-    var solved: Bool = false
-    var seconds: Double = 0
-    var isExpert: Bool = false
-    var date: Date = Date.now
+final class FrozenItem {
+    var id: UUID
+    var name: String
+    var type: String       // e.g. "Chicken", "Beef", "Fish", "Pork", "Seafood", "Other"
+    var weightGrams: Int
+    var frozenDate: Date
+    var plannedCookDate: Date?
 
-    init(id: UUID = UUID(), dateKey: String = "", puzzleId: Int = 0,
-         solved: Bool = false, seconds: Double = 0, isExpert: Bool = false, date: Date = .now) {
-        self.id = id; self.dateKey = dateKey; self.puzzleId = puzzleId
-        self.solved = solved; self.seconds = seconds; self.isExpert = isExpert; self.date = date
+    init(id: UUID = UUID(), name: String, type: String, weightGrams: Int,
+         frozenDate: Date = Date(), plannedCookDate: Date? = nil) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.weightGrams = weightGrams
+        self.frozenDate = frozenDate
+        self.plannedCookDate = plannedCookDate
+    }
+}
+
+@Model
+final class ThawPlan {
+    var id: UUID
+    var frozenItemId: UUID
+    var method: String     // "Fridge", "Cold Water", "Microwave"
+    var pullTime: Date
+    var safeThawHours: Double
+
+    init(id: UUID = UUID(), frozenItemId: UUID, method: String, pullTime: Date, safeThawHours: Double) {
+        self.id = id
+        self.frozenItemId = frozenItemId
+        self.method = method
+        self.pullTime = pullTime
+        self.safeThawHours = safeThawHours
+    }
+}
+
+@Model
+final class ThawLog {
+    var id: UUID
+    var frozenItemId: UUID
+    var thawedDate: Date
+    var itemName: String
+
+    init(id: UUID = UUID(), frozenItemId: UUID, thawedDate: Date = Date(), itemName: String) {
+        self.id = id
+        self.frozenItemId = frozenItemId
+        self.thawedDate = thawedDate
+        self.itemName = itemName
+    }
+}
+
+// MARK: - Thaw Logic
+
+enum ThawMethod: String, CaseIterable, Identifiable {
+    case fridge = "Fridge"
+    case coldWater = "Cold Water"
+    case microwave = "Microwave"
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .fridge: return "refrigerator"
+        case .coldWater: return "drop.fill"
+        case .microwave: return "bolt.fill"
+        }
+    }
+
+    /// Base hours to thaw 1 kg of most proteins
+    func baseHoursPerKg(for type: String) -> Double {
+        let isPoultry = type.lowercased().contains("chicken") || type.lowercased().contains("turkey") || type.lowercased().contains("duck")
+        let isFish = type.lowercased().contains("fish") || type.lowercased().contains("seafood") || type.lowercased().contains("shrimp")
+        switch self {
+        case .fridge:
+            if isPoultry { return 24.0 }
+            if isFish { return 12.0 }
+            return 18.0  // beef/pork/other per kg
+        case .coldWater:
+            if isPoultry { return 2.0 }
+            if isFish { return 1.0 }
+            return 1.5
+        case .microwave:
+            return 0.15  // ~9 min per kg (done just before cooking)
+        }
+    }
+
+    func safeThawHours(for type: String, weightGrams: Int) -> Double {
+        let kg = Double(weightGrams) / 1000.0
+        let hours = baseHoursPerKg(for: type) * kg
+        return max(hours, self == .fridge ? 8.0 : 0.5)
+    }
+
+    /// When to pull from the freezer given a desired cook time
+    func pullTime(cookAt: Date, for type: String, weightGrams: Int) -> Date {
+        let hours = safeThawHours(for: type, weightGrams: weightGrams)
+        return cookAt.addingTimeInterval(-hours * 3600)
+    }
+}
+
+// MARK: - AppModel
+
+@MainActor
+final class AppModel: ObservableObject {
+    let container: ModelContainer
+    weak var store: Store?
+
+    @Published private(set) var frozenItems: [FrozenItem] = []
+    @Published private(set) var thawLogs: [ThawLog] = []
+
+    init(container: ModelContainer) {
+        self.container = container
+        reload()
+    }
+
+    static func makeContainer() -> ModelContainer {
+        let schema = Schema([FrozenItem.self, ThawPlan.self, ThawLog.self])
+        do {
+            return try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema)])
+        } catch {
+            let cfg = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            if let mc = try? ModelContainer(for: schema, configurations: [cfg]) {
+                return mc
+            }
+            fatalError("Cannot create ModelContainer")
+        }
+    }
+
+    func reload() {
+        let ctx = container.mainContext
+        frozenItems = (try? ctx.fetch(FetchDescriptor<FrozenItem>(
+            sortBy: [SortDescriptor(\.frozenDate, order: .reverse)]))) ?? []
+        thawLogs = (try? ctx.fetch(FetchDescriptor<ThawLog>(
+            sortBy: [SortDescriptor(\.thawedDate, order: .reverse)]))) ?? []
+    }
+
+    func refresh() { reload() }
+
+    // MARK: Freezer Inventory
+
+    func addItem(name: String, type: String, weightGrams: Int, frozenDate: Date = Date(), plannedCookDate: Date? = nil) {
+        let item = FrozenItem(name: name, type: type, weightGrams: weightGrams,
+                              frozenDate: frozenDate, plannedCookDate: plannedCookDate)
+        container.mainContext.insert(item)
+        try? container.mainContext.save()
+        reload()
+    }
+
+    func deleteItem(_ item: FrozenItem) {
+        container.mainContext.delete(item)
+        try? container.mainContext.save()
+        reload()
+    }
+
+    func logThaw(item: FrozenItem) {
+        let log = ThawLog(frozenItemId: item.id, itemName: item.name)
+        container.mainContext.insert(log)
+        deleteItem(item)
+    }
+
+    // MARK: Thaw Calculation (stateless, free feature)
+
+    func calculatePullTime(type: String, weightGrams: Int, method: ThawMethod, cookAt: Date) -> Date {
+        method.pullTime(cookAt: cookAt, for: type, weightGrams: weightGrams)
+    }
+
+    func safeThawDuration(type: String, weightGrams: Int, method: ThawMethod) -> Double {
+        method.safeThawHours(for: type, weightGrams: weightGrams)
+    }
+
+    // MARK: Stats (Pro)
+
+    var itemsThawedThisMonth: Int {
+        let cal = Calendar.current
+        let now = Date()
+        return thawLogs.filter { cal.isDate($0.thawedDate, equalTo: now, toGranularity: .month) }.count
+    }
+
+    var mostThawedType: String? {
+        let ctx = container.mainContext
+        let all = (try? ctx.fetch(FetchDescriptor<ThawLog>())) ?? []
+        let names = all.map { $0.itemName }
+        let freq = names.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        return freq.max(by: { $0.value < $1.value })?.key
+    }
+
+    // MARK: Nuke
+
+    func deleteAllData() {
+        let ctx = container.mainContext
+        (try? ctx.fetch(FetchDescriptor<FrozenItem>()))?.forEach { ctx.delete($0) }
+        (try? ctx.fetch(FetchDescriptor<ThawLog>()))?.forEach { ctx.delete($0) }
+        (try? ctx.fetch(FetchDescriptor<ThawPlan>()))?.forEach { ctx.delete($0) }
+        try? ctx.save()
+        reload()
     }
 }

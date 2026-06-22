@@ -3,108 +3,111 @@ import SwiftUI
 struct PaywallView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    @State private var working = false
-    @State private var restoreMessage: String?
 
-    private let benefits: [(String, String, String)] = [
-        ("calendar", "Daily grid archive", "Replay every past day's logic grid, all the way back."),
-        ("square.grid.3x3.fill", "Bigger grids", "Step up to tougher 5x5 and 6x6 deduction puzzles."),
-        ("brain.head.profile", "An expert grid daily", "A second, harder hand-made grid every single day."),
-        ("lightbulb.fill", "Hints & themes", "Nudge tokens when you're stuck, plus board themes.")
+    private let benefits: [(icon: String, text: String)] = [
+        ("archivebox.fill", "Freezer inventory with frozen-on dates and use-first alerts"),
+        ("bell.badge", "Evening reminders to pull items out at the right time"),
+        ("calendar.badge.clock", "Week planner that schedules thaws across the whole week")
     ]
 
     var body: some View {
-        ZStack {
-            QMBackground()
-            ScrollView {
-                VStack(spacing: 22) {
-                    VStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 40, weight: .semibold))
-                            .foregroundStyle(Color.qmAccent)
-                        Text("Lattice Pro").font(.largeTitle.weight(.heavy))
-                        Text("$0.99 / month. Auto-renews until you cancel.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 28)
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(benefits, id: \.0) { item in
-                            HStack(alignment: .top, spacing: 14) {
-                                Image(systemName: item.0)
-                                    .font(.system(size: 18, weight: .semibold))
+        NavigationStack {
+            ZStack {
+                QMBackground()
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(spacing: 28) {
+                            // Icon + title
+                            VStack(spacing: 12) {
+                                Image(systemName: "snowflake")
+                                    .font(.system(size: 52))
                                     .foregroundStyle(Color.qmAccent)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.1).font(.headline)
-                                    Text(item.2).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
+                                    .padding(.top, 20)
+                                Text("Defrost Pro")
+                                    .font(.largeTitle.weight(.bold))
+                                Text("$0.99 / month. Auto-renews until you cancel.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
                             }
-                        }
-                    }
-                    .qmCard()
-                    .padding(.horizontal)
 
-                    VStack(spacing: 12) {
-                        Button { Task { await buy() } } label: {
-                            HStack {
-                                if working { ProgressView().tint(.white) }
-                                Text(working ? "Unlocking…" : "Unlock Lattice Pro · \(store.displayPrice)")
-                                    .font(.headline)
+                            // Benefits
+                            VStack(spacing: 0) {
+                                ForEach(benefits.indices, id: \.self) { i in
+                                    HStack(alignment: .top, spacing: 14) {
+                                        Image(systemName: benefits[i].icon)
+                                            .font(.title3)
+                                            .foregroundStyle(Color.qmAccent)
+                                            .frame(width: 28)
+                                        Text(benefits[i].text)
+                                            .font(.subheadline)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer()
+                                    }
+                                    .padding(.vertical, 14)
+                                    if i < benefits.count - 1 {
+                                        Divider().padding(.leading, 42)
+                                    }
+                                }
                             }
-                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .qmCard()
+
+                            Spacer(minLength: 20)
+                        }
+                        .padding(.horizontal, 20)
+                    }
+
+                    // Bottom actions
+                    VStack(spacing: 12) {
+                        Button {
+                            Haptics.tap()
+                            Task { await store.purchase() }
+                        } label: {
+                            if store.purchaseInFlight {
+                                ProgressView().tint(.white)
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Text("Unlock Pro — \(store.displayPrice)/mo")
+                                    .frame(maxWidth: .infinity)
+                            }
                         }
                         .prominentButton()
-                        .accessibilityIdentifier("paywall-unlock")
-                        .disabled(working)
+                        .disabled(store.purchaseInFlight)
 
-                        Button("Restore Purchase") { Task { await restore() } }
-                            .font(.subheadline).tint(.secondary)
-
-                        if let restoreMessage {
-                            Text(restoreMessage).font(.footnote).foregroundStyle(.secondary)
+                        Button {
+                            Task { await store.restore() }
+                        } label: {
+                            Text("Restore Purchase")
                         }
+                        .softButton()
 
-                        Text("Lattice Pro is a $0.99/month subscription that renews automatically unless canceled at least 24 hours before the period ends. Payment is charged to your Apple Account; manage or cancel anytime in Settings.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center).padding(.top, 4)
+                        // Auto-renew disclosure
+                        Text("Defrost Pro is \(store.displayPrice)/month. Subscription automatically renews each month unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in your Apple Account settings.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 8)
 
                         HStack(spacing: 16) {
                             Link("Terms of Use", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                            Link("Privacy Policy", destination: URL(string: "https://shimondeitel.github.io/lattice-site/privacy.html")!)
+                                .font(.caption2)
+                            Link("Privacy Policy", destination: URL(string: "https://shimondeitel.github.io/defrost-site/privacy.html")!)
+                                .font(.caption2)
                         }
-                        .font(.footnote).tint(Color.qmAccent)
-
-                        Text("Lattice never tracks you. Your progress stays on your device.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center).padding(.top, 4)
                     }
-                    .padding(.horizontal).padding(.bottom, 30)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 24)
                 }
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark.circle.fill").font(.title2)
-                    .foregroundStyle(.secondary).padding()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close") { dismiss() }
+                }
             }
-            .accessibilityIdentifier("paywall-close")
+            .onChange(of: store.isPro) { _, newVal in
+                if newVal { dismiss() }
+            }
         }
-        .onChange(of: store.isPro) { _, newValue in if newValue { dismiss() } }
-    }
-
-    private func buy() async {
-        working = true
-        let ok = await store.purchase()
-        working = false
-        if ok { Haptics.success(); dismiss() }
-    }
-
-    private func restore() async {
-        await store.restore()
-        if store.isPro { Haptics.success(); dismiss() }
-        else { restoreMessage = "No previous purchase found on this Apple ID." }
     }
 }

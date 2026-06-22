@@ -1,161 +1,207 @@
 import SwiftUI
 
-/// The player: a one-to-one matching grid (people × an ordered attribute). Read the clues, tap
-/// cells to mark ✓ / ✗, and solve. Placing a ✓ auto-crosses the rest of its row and column.
+/// Quick Thaw Calculator — the primary free feature.
+/// Pick a protein type, weight and desired dinner time → get exact pull-out time.
 struct GridView: View {
-    let puzzle: Puzzle
-    var isExpert: Bool = false
-
     @EnvironmentObject var appModel: AppModel
-    @EnvironmentObject var store: Store
-    @Environment(\.dismiss) private var dismiss
 
-    @StateObject private var grid: GridState
-    @State private var elapsed = 0
-    @State private var solved = false
-    @State private var wrongShake = false
-    @State private var showResult = false
+    @State private var selectedType = "Chicken"
+    @State private var weightText = "500"
+    @State private var selectedMethod = ThawMethod.fridge
+    @State private var cookAt = defaultCookTime()
+    @State private var resultVisible = false
 
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    let types = ["Chicken", "Beef", "Pork", "Fish", "Seafood", "Turkey", "Other"]
 
-    init(puzzle: Puzzle, isExpert: Bool = false) {
-        self.puzzle = puzzle
-        self.isExpert = isExpert
-        _grid = StateObject(wrappedValue: GridState(puzzle))
+    var weightGrams: Int { max(1, Int(weightText) ?? 500) }
+
+    var pullTime: Date {
+        appModel.calculatePullTime(type: selectedType, weightGrams: weightGrams,
+                                   method: selectedMethod, cookAt: cookAt)
     }
 
-    private var cell: CGFloat { puzzle.size >= 6 ? 38 : 44 }
-    private let nameW: CGFloat = 74
+    var safeHours: Double {
+        appModel.safeThawDuration(type: selectedType, weightGrams: weightGrams, method: selectedMethod)
+    }
+
+    var isPullInPast: Bool { pullTime < Date() }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                QMBackground()
-                ScrollView {
-                    VStack(spacing: 20) {
-                        timerBar
-                        gridBlock
-                            .modifier(Shake(animatableData: wrongShake ? 1 : 0))
-                        cluesCard
-                        if store.isPro {
-                            Button { Haptics.tap(); grid.revealHint(); evaluate() } label: {
-                                Label("Reveal a hint", systemImage: "lightbulb.fill")
-                                    .frame(maxWidth: .infinity).padding(.vertical, 2)
-                            }
-                            .softButton().disabled(solved)
+        VStack(spacing: 16) {
+            // Header
+            HStack {
+                Text("Quick Calculator")
+                    .font(.headline)
+                Spacer()
+            }
+
+            // Type picker
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(types, id: \.self) { t in
+                        Button {
+                            Haptics.tap()
+                            selectedType = t
+                            resultVisible = false
+                        } label: {
+                            Text(t)
+                                .font(.subheadline.weight(selectedType == t ? .semibold : .regular))
+                                .foregroundStyle(selectedType == t ? .white : .primary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(selectedType == t ? Color.qmAccent : Color.qmCard2,
+                                            in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 1)
+            }
+
+            // Weight + method row
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Weight")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        TextField("g", text: $weightText)
+                            .keyboardType(.numberPad)
+                            .font(.body.weight(.medium))
+                            .frame(width: 70)
+                            .onChange(of: weightText) { _, _ in resultVisible = false }
+                        Text("g")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(Color.qmField, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Method")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $selectedMethod) {
+                        ForEach(ThawMethod.allCases) { m in
+                            Text(m.rawValue).tag(m)
                         }
                     }
-                    .padding()
-                    .padding(.bottom, 30)
+                    .pickerStyle(.segmented)
+                    .onChange(of: selectedMethod) { _, _ in resultVisible = false }
                 }
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle(isExpert ? "Expert Grid" : "Today's Grid")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") { dismiss() }.tint(Color.qmAccent)
-                }
-            }
-            .onReceive(timer) { _ in if !solved { elapsed += 1 } }
-            .sheet(isPresented: $showResult) {
-                ResultView(puzzle: puzzle, seconds: elapsed, streak: appModel.currentStreak, isExpert: isExpert) {
-                    showResult = false; dismiss()
-                }
-                .presentationDetents([.medium])
-            }
-        }
-    }
 
-    private var timerBar: some View {
-        HStack {
-            Label(timeString(elapsed), systemImage: "clock").font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text("\(grid.placedCount)/\(puzzle.size) placed").font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
+            // Cook time picker
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Dinner Time")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                DatePicker("", selection: $cookAt, displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .onChange(of: cookAt) { _, _ in resultVisible = false }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-    private var gridBlock: some View {
-        VStack(spacing: 0) {
-            // Column headers
-            HStack(spacing: 0) {
-                Text(puzzle.colCategory).font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary).frame(width: nameW, height: 46, alignment: .trailing)
-                    .padding(.trailing, 4)
-                ForEach(0..<puzzle.size, id: \.self) { c in
-                    Text(puzzle.cols[c]).font(.system(size: 10, weight: .semibold))
-                        .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
-                        .frame(width: cell, height: 46)
-                }
+            // Calculate button
+            Button {
+                Haptics.success()
+                resultVisible = true
+            } label: {
+                Text("Calculate Pull Time")
+                    .frame(maxWidth: .infinity)
             }
-            ForEach(0..<puzzle.size, id: \.self) { r in
-                HStack(spacing: 0) {
-                    Text(puzzle.rows[r]).font(.system(size: 12, weight: .medium))
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .frame(width: nameW, height: cell, alignment: .trailing).padding(.trailing, 4)
-                    ForEach(0..<puzzle.size, id: \.self) { c in
-                        cellView(r, c)
-                    }
-                }
-            }
-        }
-        .qmCard(cornerRadius: 16)
-    }
+            .prominentButton()
 
-    private func cellView(_ r: Int, _ c: Int) -> some View {
-        Button {
-            guard !solved else { return }
-            Haptics.soft(); grid.cycle(r, c); evaluate()
-        } label: {
-            ZStack {
-                Rectangle().fill(Color.qmCard2)
-                switch grid.marks[r][c] {
-                case .yes: Image(systemName: "checkmark").font(.system(size: cell * 0.42, weight: .bold)).foregroundStyle(Color.qmAccent)
-                case .no:  Image(systemName: "xmark").font(.system(size: cell * 0.34, weight: .semibold)).foregroundStyle(Color.secondary)
-                case .blank: Color.clear
-                }
-            }
-            .frame(width: cell, height: cell)
-            .overlay(Rectangle().stroke(Color.qmHair, lineWidth: 0.5))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var cluesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("CLUES").font(.caption.weight(.semibold)).foregroundStyle(.secondary).tracking(1.5)
-            ForEach(Array(puzzle.clues.enumerated()), id: \.offset) { i, clue in
-                HStack(alignment: .top, spacing: 8) {
-                    Text("\(i + 1).").font(.subheadline.weight(.semibold)).foregroundStyle(Color.qmAccent)
-                    Text(clue).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
+            // Result card
+            if resultVisible {
+                ResultCard(
+                    pullTime: pullTime,
+                    safeHours: safeHours,
+                    method: selectedMethod,
+                    isPullInPast: isPullInPast
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.spring(response: 0.35), value: resultVisible)
         .qmCard()
     }
 
-    private func evaluate() {
-        guard !solved else { return }
-        if grid.isSolved {
-            solved = true
-            Haptics.success()
-            appModel.record(puzzle: puzzle, solved: true, seconds: Double(elapsed), isExpert: isExpert)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showResult = true }
-        } else if grid.isComplete {
-            Haptics.warning()
-            withAnimation(.default) { wrongShake.toggle() }
-        }
+    private static func defaultCookTime() -> Date {
+        var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        comps.hour = 19
+        comps.minute = 0
+        return Calendar.current.date(from: comps) ?? Date()
     }
-
-    private func timeString(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
 }
 
-/// A small horizontal shake for a completed-but-wrong grid.
-struct Shake: GeometryEffect {
-    var animatableData: CGFloat
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(animatableData * .pi * 4), y: 0))
+// MARK: - Result Card
+
+private struct ResultCard: View {
+    let pullTime: Date
+    let safeHours: Double
+    let method: ThawMethod
+    let isPullInPast: Bool
+
+    private var formattedPull: String {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f.string(from: pullTime)
+    }
+
+    private var safeLabel: String {
+        if safeHours < 1 { return "~\(Int(safeHours * 60)) min" }
+        if safeHours == safeHours.rounded() { return "\(Int(safeHours)) hrs" }
+        return String(format: "%.1f hrs", safeHours)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Image(systemName: isPullInPast ? "exclamationmark.triangle" : "checkmark.circle")
+                    .foregroundStyle(isPullInPast ? Color.qmWrong : Color.qmCorrect)
+                Text(isPullInPast ? "Should have pulled earlier" : "Safe thaw plan ready")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isPullInPast ? Color.qmWrong : Color.qmCorrect)
+                Spacer()
+            }
+
+            Divider()
+
+            HStack {
+                MetricTile(value: isPullInPast ? "Now" : pullHourLabel, label: "Pull from freezer")
+                MetricTile(value: safeLabel, label: "Thaw window")
+                MetricTile(value: method.rawValue, label: "Method")
+            }
+
+            if !isPullInPast {
+                Text("Set a reminder to pull at \(formattedPull).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else {
+                Text("Use cold water or microwave thawing for faster results.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(14)
+        .background(Color.qmCard2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var pullHourLabel: String {
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = .none
+        let today = Calendar.current.isDateInToday(pullTime)
+        let tomorrow = Calendar.current.isDateInTomorrow(pullTime)
+        if today { return f.string(from: pullTime) }
+        if tomorrow { return "Tomorrow \(f.string(from: pullTime))" }
+        let df = DateFormatter()
+        df.dateFormat = "EEE h:mm a"
+        return df.string(from: pullTime)
     }
 }

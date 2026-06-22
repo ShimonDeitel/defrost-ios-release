@@ -1,63 +1,163 @@
 import SwiftUI
 
-/// Pro: replay any previous day's grid.
-struct ArchiveView: View {
+/// Pro-only screen: freezer history, streaks, insights, weekly plan.
+struct InsightsView: View {
     @EnvironmentObject var appModel: AppModel
+    @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    @State private var play: PlaySpec?
-
-    private let days = 1...60
 
     var body: some View {
         NavigationStack {
             ZStack {
                 QMBackground()
                 ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(Array(days), id: \.self) { daysAgo in
-                            if let p = PuzzleBank.daily(daysAgo: daysAgo) {
-                                row(daysAgo: daysAgo, puzzle: p)
-                            }
+                    VStack(spacing: 20) {
+                        // Stats row
+                        HStack(spacing: 12) {
+                            MetricTile(value: "\(appModel.thawLogs.count)", label: "Total Thawed")
+                            MetricTile(value: "\(appModel.itemsThawedThisMonth)", label: "This Month")
+                            MetricTile(value: "\(appModel.frozenItems.count)", label: "In Freezer")
                         }
+
+                        // Most thawed
+                        if let top = appModel.mostThawedType {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("Most Thawed", systemImage: "star.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.qmAccent)
+                                Text(top)
+                                    .font(.title3.weight(.bold))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .qmCard()
+                        }
+
+                        // Weekly plan
+                        WeeklyThawPlanView()
+
+                        // Thaw history
+                        ThawHistoryView()
+
+                        Spacer(minLength: 40)
                     }
-                    .padding()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
                 }
             }
-            .navigationTitle("Past Grids")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Insights")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.tint(Color.qmAccent) }
-            }
-            .fullScreenCover(item: $play) { spec in
-                GridView(puzzle: spec.puzzle, isExpert: false)
-            }
-        }
-    }
-
-    private func row(daysAgo: Int, puzzle: Puzzle) -> some View {
-        let date = Calendar.current.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now
-        let key = PuzzleBank.dateKey(for: date)
-        let solved = appModel.result(forKey: key) != nil
-        return Button {
-            Haptics.tap(); play = PlaySpec(puzzle: puzzle, isExpert: false)
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: solved ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(solved ? Color.qmCorrect : Color.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(dateLabel(date)).font(.headline).foregroundStyle(.primary)
-                    Text("\(puzzle.rowCategory) · \(puzzle.colCategory)").font(.caption).foregroundStyle(.secondary)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
                 }
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
             }
-            .qmCard()
         }
-        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Weekly Thaw Plan
+
+private struct WeeklyThawPlanView: View {
+    @EnvironmentObject var appModel: AppModel
+
+    var upcomingItems: [FrozenItem] {
+        let now = Date()
+        let week = now.addingTimeInterval(7 * 86400)
+        return appModel.frozenItems.filter {
+            guard let d = $0.plannedCookDate else { return false }
+            return d >= now && d <= week
+        }.sorted { ($0.plannedCookDate ?? .distantFuture) < ($1.plannedCookDate ?? .distantFuture) }
     }
 
-    private func dateLabel(_ d: Date) -> String {
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .none
-        return f.string(from: d)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("This Week's Thaw Plan", systemImage: "calendar")
+                .font(.headline)
+
+            if upcomingItems.isEmpty {
+                Text("No items scheduled this week. Add planned cook dates to your freezer items.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(upcomingItems) { item in
+                    WeeklyItemRow(item: item)
+                }
+            }
+        }
+        .qmCard()
+    }
+}
+
+private struct WeeklyItemRow: View {
+    let item: FrozenItem
+
+    var pullString: String {
+        guard let cook = item.plannedCookDate else { return "—" }
+        let pull = ThawMethod.fridge.pullTime(cookAt: cook, for: item.type, weightGrams: item.weightGrams)
+        let f = DateFormatter()
+        f.dateFormat = "EEE h:mm a"
+        return f.string(from: pull)
+    }
+
+    var cookString: String {
+        guard let cook = item.plannedCookDate else { return "—" }
+        let f = DateFormatter()
+        f.dateFormat = "EEE, MMM d"
+        return f.string(from: cook)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "snowflake")
+                .foregroundStyle(Color.qmAccent)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.subheadline.weight(.medium))
+                Text("Pull: \(pullString) · Cook: \(cookString)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+// MARK: - Thaw History
+
+private struct ThawHistoryView: View {
+    @EnvironmentObject var appModel: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Thaw History", systemImage: "clock.arrow.circlepath")
+                .font(.headline)
+
+            if appModel.thawLogs.isEmpty {
+                Text("No thaw history yet. Mark items as thawed from the inventory.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(appModel.thawLogs.prefix(20)) { log in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(log.itemName)
+                                .font(.subheadline.weight(.medium))
+                            Text(log.thawedDate, style: .date)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.qmCorrect)
+                    }
+                    .padding(.vertical, 3)
+                    if log.id != appModel.thawLogs.prefix(20).last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .qmCard()
     }
 }
